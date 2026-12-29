@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventario y ventas</title>
+<meta name="claude:search" content="Control de inventario y ventas de ropa de trabajo por talla. Permite capturar por voz o texto ventas, entradas y conteos, ver totales en pesos y exportar a CSV.">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#17202b;--mut:#66717f;--line:#d9dde3;--acc:#1f4e8c;--on:#fff;--bad:#b3261e;--ok:#1d6b3a}
+@media(prefers-color-scheme:dark){:root{--bg:#11151a;--card:#1a2028;--ink:#e8ecf1;--mut:#98a3b1;--line:#303945;--acc:#7fb0ee;--on:#0d1520;--bad:#ff8a80;--ok:#7ed19c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;padding:14px}
+main{max-width:720px;margin:0 auto}h1{font-size:1.35rem;margin:4px 0 2px}h2{font-size:1rem;margin:0 0 8px}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}button.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}button:disabled{opacity:.45}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.mut{color:var(--mut);font-size:.88rem}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Inventario y ventas</h1>
+<div class="mut" id="status">Cargando datos…</div>
+
+<style>nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}nav button[aria-selected=true]{background:var(--acc);color:var(--on)}</style>
+<nav><button data-tab="voz" aria-selected="true">🎤 Capturar</button><button data-tab="inv">📦 Inventario</button><button data-tab="ven">💵 Ventas</button></nav>
+
+<style>#txt{width:100%;min-height:90px;margin:8px 0}#mic{font-size:1.1rem;padding:14px;width:100%}.it{border-top:1px solid var(--line);padding:10px 0}.it select{max-width:100%}.it input{width:74px}</style>
+<section id="voz">
+ <div class="card">
+  <div class="row"><label for="mode">Si no digo la acción, es:</label>
+   <select id="mode"><option value="venta">Venta</option><option value="entrada">Entrada de mercancía</option><option value="conteo">Conteo (cuánto hay)</option></select></div>
+  <p><button class="p" id="mic" hidden>🎤 Empezar a dictar</button></p>
+  <div class="mut" id="micmsg">Toca el cuadro y usa el micrófono de tu teclado, o escribe.</div>
+  <textarea id="txt" placeholder="Vendí dos camisolas de gabardina talla 40 y una capucha de mezclilla talla 42"></textarea>
+  <div class="row"><button class="p" id="read">Revisar</button><button id="clear">Borrar</button></div>
+ </div>
+ <div class="card" id="prev" hidden><h2>Revisa antes de guardar</h2><div id="items"></div>
+  <div class="row"><button class="p" id="save">Confirmar y guardar</button><button id="cancel">Cancelar</button><span id="sum"></span></div></div>
+ <div class="card mut"><b>Ejemplos</b><br>“Vendí 3 reflejante talla 38”<br>“Entraron diez capuchas de gabardina talla 40”<br>“Hay camisola de mezclilla 14 onzas talla 42, 8 piezas, talla 44, 5 piezas”<br>Menciona siempre <b>talla</b>. En camisolas de mezclilla di <b>9 o 14 onzas</b>.</div>
+</section>
+
+<style>.sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px}.sz{display:block;text-align:center;font-size:.8rem;color:var(--mut)}.sz input{width:100%;text-align:center;font-size:1.15rem;color:var(--ink)}.sz input.low{border-color:var(--bad);color:var(--bad)}.pr{width:84px}</style>
+<section id="inv" hidden><div class="card" id="tot"></div><div class="mut">Escribe las piezas que hay en cada talla; se guarda al salir de la casilla. En rojo: 2 o menos.</div><div id="cats"></div></section>
+
+<style>table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{text-align:left;padding:6px 4px;border-top:1px solid var(--line)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}.big{font-size:2rem;font-weight:700}</style>
+<section id="ven" hidden>
+ <div class="card"><div class="row"><select id="per"><option value="hoy">Hoy</option><option value="7">Últimos 7 días</option><option value="mes">Este mes</option><option value="todo">Todo</option></select></div>
+  <div class="big" id="money">$0</div><div class="mut" id="pieces"></div><table id="byprod"></table></div>
+ <div class="card"><h2>Movimientos</h2><div id="hist"></div></div>
+ <div class="row"><button id="csvv">Exportar ventas (CSV)</button><button id="csvi">Exportar inventario (CSV)</button></div>
+ <div class="card"><h2>Respaldo</h2><p class="mut">Tus datos viven solo en este navegador. Guarda un respaldo seguido; también sirve para pasarlos a otro equipo.</p>
+  <div class="row"><button class="p" id="bk">Guardar respaldo</button><label>Restaurar: <input type="file" id="rs" accept=".json"></label></div><div class="mut" id="bkmsg"></div></div>
+ <textarea id="csvbox" hidden style="width:100%;min-height:120px;margin-top:8px" readonly></textarea>
+</section>
+</main>
+<script>
+const P=[
+ {id:'p1',n:'Camisola Mezclilla 14oz',pr:180,t:[34,36,38,40,42,44,46]},
+ {id:'p2',n:'Camisola Mezclilla 9oz',pr:170,t:[34,36,38,40,42,44]},
+ {id:'p3',n:'Capucha de Gabardina',pr:150,t:[36,38,40,42,44]},
+ {id:'p4',n:'Capucha de Mezclilla',pr:200,t:[36,38,40,42,44,46]},
+ {id:'p5',n:'Camisola de Gabardina',pr:130,t:[34,36,38,40,42,44,46,48,50]},
+ {id:'p6',n:'Mezclilla con Reflejante',pr:250,t:[36,38,40,42,44]}];
+const $=i=>document.getElementById(i), by=id=>P.find(p=>p.id===id);
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const money=n=>'$'+n.toLocaleString('es-MX');
+let S={stock:{},ventas:{}}, db=null, ready=false;
+const price=id=>S.stock[id]?.precio??by(id).pr;
+const qty=(id,t)=>S.stock[id]?.t?.[t]??0;
+const day=ts=>{const d=new Date(ts);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+
+/* ---------- almacenamiento ---------- */
+const merge=(a,b)=>{const o={...a};for(const k in b)o[k]=b[k]&&typeof b[k]==='object'?merge(o[k]||{},b[k]):b[k];return o};
+const remote={stock:{},ventas:{}};let chain=Promise.resolve();
+function write(col,id,patch){
+ S[col][id]=merge(S[col][id]||{},patch);
+ if(!db){try{localStorage.setItem('inv1',JSON.stringify(S))}catch(e){$('status').textContent='⚠ No se pudo guardar en este navegador.'}return}
+ const full=S[col][id];
+ chain=chain.then(async()=>{const ref=db.doc(col+'/'+id);
+  if(remote[col][id])await ref.update(patch);else{await ref.set(full);remote[col][id]=true}})
+ .catch(e=>{$('status').textContent='⚠ No se guardó el último cambio ('+e.code+'). Revisa tu conexión.'});
+}
+async function init(){
+ try{db=window.claude?.use?await window.claude.use('db'):null}catch(e){db=null}
+ if(!db){try{S=merge(S,JSON.parse(localStorage.getItem('inv1')||'{}'))}catch(e){}
+  ready=true;$('status').textContent='Datos guardados solo en este navegador.';render();return}
+ const got={};
+ const slow=setTimeout(()=>{if(!ready)$('status').textContent='Sin conexión con los datos todavía…'},10000);
+ for(const col of ['stock','ventas'])db.collection(col).limit(1000).onSnapshot(q=>{
+   const o={};q.docs.forEach(d=>{o[d.id]=d.data();remote[col][d.id]=true});S[col]=o;
+   if(!q.metadata.fromCache)got[col]=true;
+   if(got.stock&&got.ventas){ready=true;clearTimeout(slow);$('status').textContent='Datos guardados en tu cuenta.'}
+   render();
+ },e=>{$('status').textContent='⚠ No se pudieron leer los datos ('+e.code+').'});
+}
+
+/* ---------- operaciones ---------- */
+function apply(m){ // {a,p,t,n}
+ const now=Date.now(), cur=qty(m.p,m.t);
+ const nv=m.a==='venta'?cur-m.n:m.a==='entrada'?cur+m.n:m.n;
+ write('stock',m.p,{t:{[m.t]:nv}});
+ if(m.a==='venta')write('ventas',day(now).slice(0,7),{v:{['v'+now.toString(36)+Math.random().toString(36).slice(2,6)]:{ts:now,p:m.p,t:m.t,n:m.n,u:price(m.p)}}});
+}
+
+/* ---------- interpretar dictado ---------- */
+const U={cero:0,un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20,veintiun:21,veintiuno:21,veintiuna:21,veintidos:22,veintitres:23,veinticuatro:24,veinticinco:25,veintiseis:26,veintisiete:27,veintiocho:28,veintinueve:29,docena:12};
+const D={treinta:30,cuarenta:40,cincuenta:50,sesenta:60,setenta:70,ochenta:80,noventa:90};
+function norm(s){
+ s=s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ s=s.replace(new RegExp('\\b('+Object.keys(D).join('|')+')(?:\\s+y\\s+(un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?\\b','g'),(_,d,u)=>D[d]+(u?U[u]:0));
+ s=s.replace(/\b[a-z]+\b/g,w=>w in U?U[w]:w).replace(/\b1 12\b/g,'12');
+ return s.replace(/\b(14|9)\s*(onzas?|oz)\b/g,' oz$1 ').replace(/(mezclilla|mescilla|camisolas?)(\s+de)?\s+(14|9)\b(?!\s*(piezas?|camisolas?|capuchas?))/g,'$1 oz$3 ');
+}
+const action=c=>/\b(vend|venta)/.test(c)?'venta':/\b(entr|llego|llegaron|agreg|sum|recib|meti)/.test(c)?'entrada':/\b(hay|quedan?|tengo|tenemos|conteo|inventario)\b/.test(c)?'conteo':null;
+function product(c,last){
+ const ref=/reflej|reflectante/.test(c), cap=/capucha/.test(c), cam=/camisola/.test(c), gab=/gabardina/.test(c), mez=/me[zs]c?lilla|mescilla/.test(c), oz=(c.match(/oz(14|9)/)||[])[1];
+ if(!(ref||cap||cam||gab||mez||oz))return last;
+ if(ref)return {p:'p6'};
+ const prevCap=last.kind==='cap', isCap=cap||(!cam&&prevCap), kind=isCap?'cap':'cam';
+ if(isCap)return gab?{p:'p3',kind}:mez?{p:'p4',kind}:{p:'',kind};
+ if(gab)return {p:'p5',kind};
+ if(oz)return {p:oz==='14'?'p1':'p2',kind};
+ return {p:'',kind};
+}
+function parse(text){
+ const raw=norm(text).split(/[,;\n]|\.(?!\d)|\by\b|\bluego\b|\btambien\b|\bdespues\b/);
+ const out=[];let carry='',last={p:''},act=null;
+ for(let c of raw){
+  c=carry+' '+c;carry='';
+  const nums=[...c.replace(/oz(14|9)/g,'').matchAll(/(tallas?\s+(?:la\s+|numero\s+)?|de la\s+)?\b(\d+)\b(\s*(?:piezas?|camisolas?|capuchas?|mezclillas?|reflejantes?))?/g)]
+    .map(m=>({v:+m[2],isT:!!m[1],isQ:!!m[3]}));
+  if(!nums.length){carry=c;continue}
+  act=action(c)||act;
+  const named=/reflej|reflectante|capucha|camisola|gabardina|me[zs]c?lilla|mescilla|oz(14|9)/.test(c);
+  last=product(c,last);
+  let ti=nums.findIndex(x=>x.isT);
+  if(ti<0)ti=nums.findIndex(x=>!x.isQ&&x.v>=34&&x.v<=50&&x.v%2===0);
+  const t=ti<0?null:nums[ti].v, q=nums.filter((x,i)=>i!==ti).find(x=>!x.isT);
+  const prev=out[out.length-1];
+  if(t===null&&!named&&prev&&!prev.q){prev.n=q.v;prev.q=true;continue}
+  out.push({a:act||$('mode').value,p:last.p,t,n:q?q.v:1,q:!!q});
+ }
+ return out;
+}
+
+/* ---------- vista previa ---------- */
+let pending=[];
+const sel=(opts,val,on)=>{const s=el('select',{},...opts.map(([v,l])=>el('option',{value:v,textContent:l})));s.value=val??'';s.onchange=()=>on(s.value);return s};
+const valid=m=>m.p&&by(m.p).t.includes(m.t)&&Number.isInteger(m.n)&&m.n>=(m.a==='conteo'?0:1);
+function preview(){
+ $('prev').hidden=!pending.length;let total=0;const used={};
+ $('items').replaceChildren(...pending.map((m,i)=>{
+  if(m.p&&!by(m.p).t.includes(m.t))m.t=null;
+  const num=el('input',{type:'number',min:0,value:m.n,ariaLabel:'Cantidad'});num.onchange=()=>{m.n=Math.trunc(+num.value);preview()};
+  const del=el('button',{textContent:'✕',ariaLabel:'Quitar'});del.onclick=()=>{pending.splice(i,1);preview()};
+  let note='',cls='mut';
+  if(!valid(m)){note='Falta elegir producto, talla o cantidad.';cls='bad'}
+  else{const k=m.p+m.t,cur=used[k]??qty(m.p,m.t),nv=m.a==='venta'?cur-m.n:m.a==='entrada'?cur+m.n:m.n;used[k]=nv;
+   note=`Quedará: ${cur} → ${nv}`;if(m.a==='venta'){total+=m.n*price(m.p);note+=` · ${money(m.n*price(m.p))}`;if(nv<0){note+=' · ¡no hay suficiente en inventario!';cls='bad'}}}
+  return el('div',{className:'it'},el('div',{className:'row'},
+   sel([['venta','Venta'],['entrada','Entrada'],['conteo','Conteo']],m.a,v=>{m.a=v;preview()}),
+   sel([['','Producto…'],...P.map(p=>[p.id,p.n])],m.p,v=>{m.p=v;preview()}),
+   sel([['','Talla…'],...(m.p?by(m.p).t:[34,36,38,40,42,44,46,48,50]).map(t=>[t,'Talla '+t])],m.t,v=>{m.t=v?+v:null;preview()}),
+   num,del),el('div',{className:cls,textContent:note}));
+ }));
+ $('sum').textContent=total?'Total de venta: '+money(total):'';
+ $('save').disabled=!ready||!pending.every(valid);
+}
+function review(){pending=parse($('txt').value);preview();if(!pending.length)$('micmsg').textContent='No encontré cantidades ni tallas. Intenta como en los ejemplos.'}
+$('read').onclick=review;
+$('clear').onclick=$('cancel').onclick=()=>{$('txt').value='';pending=[];preview()};
+$('save').onclick=()=>{if(!ready||!pending.every(valid))return;pending.forEach(apply);const n=pending.length;pending=[];$('txt').value='';preview();render();$('micmsg').textContent=`✔ Guardado (${n} movimiento${n>1?'s':''}).`};
+
+/* ---------- inventario y ventas ---------- */
+const cards={};
+function build(){
+ for(const p of P){
+  const inputs={};
+  const pr=el('input',{type:'number',min:0,className:'pr',ariaLabel:'Precio de '+p.n});
+  pr.onchange=()=>{if(ready&&pr.value!=='')write('stock',p.id,{precio:+pr.value});render()};
+  const sum=el('div',{className:'mut'});
+  const grid=el('div',{className:'sizes'},...p.t.map(t=>{const i=el('input',{type:'number',inputMode:'numeric'});inputs[t]=i;
+   i.onchange=()=>{if(ready&&i.value!=='')write('stock',p.id,{t:{[t]:Math.trunc(+i.value)}});render()};
+   return el('label',{className:'sz'},'T '+t,i)}));
+  $('cats').append(el('div',{className:'card'},el('h2',{textContent:p.n}),el('div',{className:'row'},'Precio $',pr),grid,sum));
+  cards[p.id]={inputs,pr,sum};
+ }
+}
+const sales=()=>Object.values(S.ventas).flatMap(d=>Object.entries(d.v||{})).filter(([,x])=>x).map(([id,x])=>({id,...x})).sort((a,b)=>b.ts-a.ts);
+function inPeriod(x){const v=$('per').value,now=Date.now();
+ if(v==='hoy')return day(x.ts)===day(now);if(v==='mes')return day(x.ts).slice(0,7)===day(now).slice(0,7);
+ if(v==='7'){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6);return x.ts>=d}return true}
+function render(){
+ let all=0,val=0;
+ for(const p of P){const c=cards[p.id];let n=0;
+  for(const t of p.t){const i=c.inputs[t],q=qty(p.id,t);n+=q;if(document.activeElement!==i)i.value=q;i.classList.toggle('low',q<=2);i.disabled=!ready}
+  if(document.activeElement!==c.pr)c.pr.value=price(p.id);c.pr.disabled=!ready;
+  c.sum.textContent=`${n} piezas · ${money(n*price(p.id))} en mercancía`;all+=n;val+=n*price(p.id)}
+ $('tot').textContent=`Total: ${all} piezas · ${money(val)} a precio de venta`;
+ const list=sales().filter(inPeriod);
+ $('money').textContent=money(list.reduce((s,x)=>s+x.n*x.u,0));
+ $('pieces').textContent=list.reduce((s,x)=>s+x.n,0)+' piezas vendidas';
+ $('byprod').replaceChildren(...P.map(p=>{const l=list.filter(x=>x.p===p.id);return l.length?el('tr',{},el('td',{textContent:p.n}),el('td',{className:'n',textContent:l.reduce((s,x)=>s+x.n,0)+' pz'}),el('td',{className:'n',textContent:money(l.reduce((s,x)=>s+x.n*x.u,0))})):''}));
+ $('hist').replaceChildren(...(list.length?list.slice(0,100).map(x=>{
+  const b=el('button',{textContent:'Anular'});
+  b.onclick=()=>{if(b.textContent==='Anular'){b.textContent='¿Seguro?';return}if(!ready)return;
+   write('ventas',day(x.ts).slice(0,7),{v:{[x.id]:null}});write('stock',x.p,{t:{[x.t]:qty(x.p,x.t)+x.n}});render()};
+  return el('div',{className:'row it'},el('span',{textContent:`${new Date(x.ts).toLocaleString('es-MX',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})} · ${x.n} × ${by(x.p)?.n} T${x.t} · ${money(x.n*x.u)}`}),b)}):[el('div',{className:'mut',textContent:'Sin ventas en este periodo.'})]));
+ if(pending.length&&!$('items').contains(document.activeElement))preview();
+}
+$('per').onchange=render;
+
+/* ---------- exportar ---------- */
+function download(name,data,type){const a=el('a',{href:URL.createObjectURL(new Blob([data],{type})),download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const exp=(name,rows)=>download(name,'\ufeff'+rows.map(r=>r.join(',')).join('\n'),'text/csv');
+$('bk').onclick=()=>download('respaldo-inventario-'+day(Date.now())+'.json',JSON.stringify(S),'application/json');
+$('rs').onchange=async()=>{const f=$('rs').files[0];if(!f)return;
+ try{const d=JSON.parse(await f.text());if(!d.stock||!d.ventas)throw 0;
+  if(confirm('Esto reemplaza los datos actuales por los del respaldo. ¿Continuar?')){localStorage.setItem('inv1',JSON.stringify(d));S=d;pending=[];preview();render();$('bkmsg').textContent='✔ Respaldo restaurado.'}}
+ catch(e){$('bkmsg').textContent='Ese archivo no es un respaldo válido.'}
+ $('rs').value=''};
+$('csvv').onclick=()=>exp('ventas.csv',[['Fecha','Producto','Talla','Piezas','Precio','Total'],...sales().filter(inPeriod).map(x=>[day(x.ts),by(x.p)?.n,x.t,x.n,x.u,x.n*x.u])]);
+$('csvi').onclick=()=>exp('inventario.csv',[['Producto','Talla','Piezas','Precio'],...P.flatMap(p=>p.t.map(t=>[p.n,t,qty(p.id,t),price(p.id)]))]);
+
+/* ---------- pestañas y micrófono ---------- */
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));for(const s of ['voz','inv','ven'])$(s).hidden=s!==b.dataset.tab;render()});
+function mic(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;
+ const b=$('mic');b.hidden=false;$('micmsg').textContent='Toca el botón, habla y toca otra vez para terminar.';
+ let r=null,on=false,heard=false,err='';
+ const idle=()=>{on=false;b.textContent='🎤 Empezar a dictar';$('micmsg').textContent=err||'Listo. Revisa el texto.';if(heard){heard=false;review()}};
+ const listen=()=>{r=new SR();r.lang='es-MX';r.interimResults=true;r.continuous=true;
+  r.onresult=e=>{let live='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i],t=x[0].transcript.trim();
+     if(x.isFinal){heard=true;$('txt').value+=($('txt').value?', ':'')+t}else live+=t+' '}
+   if(live)$('micmsg').textContent='… '+live};
+  r.onerror=e=>{if(e.error==='no-speech')return;on=false;err=e.error==='not-allowed'?'Sin permiso de micrófono. Usa el micrófono del teclado.':e.error==='network'?'El dictado necesita internet.':'No se pudo usar el micrófono. Usa el del teclado.'};
+  r.onend=()=>{if(on){try{listen();return}catch(e){}}idle()};
+  r.start()};
+ b.onclick=()=>{if(on){on=false;r.stop();return}err='';on=true;b.textContent='⏹ Terminar dictado';try{listen()}catch(e){err='No se pudo iniciar el micrófono.';idle()}};
+}
+build();render();init();mic();
+navigator.storage?.persist?.();
+</script></body></html>
