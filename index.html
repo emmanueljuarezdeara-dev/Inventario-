@@ -44,7 +44,7 @@ button{cursor:pointer}button.p{background:var(--acc);color:var(--on);border-colo
  <div class="card"><div class="row"><select id="per"><option value="hoy">Hoy</option><option value="7">Últimos 7 días</option><option value="mes">Este mes</option><option value="todo">Todo</option></select></div>
   <div class="big" id="money">$0</div><div class="mut" id="pieces"></div><table id="byprod"></table></div>
  <div class="card"><h2>Movimientos</h2><div id="hist"></div></div>
- <div class="row"><button id="csvv">Exportar ventas (CSV)</button><button id="csvi">Exportar inventario (CSV)</button></div>
+ <div class="card"><h2>Reporte en Excel</h2><p class="mut">Resumen, inventario por talla y ventas del periodo elegido arriba.</p><button class="p" id="xl">Descargar Excel</button><div class="mut" id="xlmsg"></div></div>
  <div class="card"><h2>Respaldo</h2><p class="mut">Tus datos viven solo en este navegador. Guarda un respaldo seguido; también sirve para pasarlos a otro equipo.</p>
   <div class="row"><button class="p" id="bk">Guardar respaldo</button><label>Restaurar: <input type="file" id="rs" accept=".json"></label></div><div class="mut" id="bkmsg"></div></div>
  <textarea id="csvbox" hidden style="width:100%;min-height:120px;margin-top:8px" readonly></textarea>
@@ -209,15 +209,42 @@ $('per').onchange=render;
 
 /* ---------- exportar ---------- */
 function download(name,data,type){const a=el('a',{href:URL.createObjectURL(new Blob([data],{type})),download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-const exp=(name,rows)=>download(name,'\ufeff'+rows.map(r=>r.join(',')).join('\n'),'text/csv');
 $('bk').onclick=()=>download('respaldo-inventario-'+day(Date.now())+'.json',JSON.stringify(S),'application/json');
 $('rs').onchange=async()=>{const f=$('rs').files[0];if(!f)return;
  try{const d=JSON.parse(await f.text());if(!d.stock||!d.ventas)throw 0;
   if(confirm('Esto reemplaza los datos actuales por los del respaldo. ¿Continuar?')){localStorage.setItem('inv1',JSON.stringify(d));S=d;pending=[];preview();render();$('bkmsg').textContent='✔ Respaldo restaurado.'}}
  catch(e){$('bkmsg').textContent='Ese archivo no es un respaldo válido.'}
  $('rs').value=''};
-$('csvv').onclick=()=>exp('ventas.csv',[['Fecha','Producto','Talla','Piezas','Precio','Total'],...sales().filter(inPeriod).map(x=>[day(x.ts),by(x.p)?.n,x.t,x.n,x.u,x.n*x.u])]);
-$('csvi').onclick=()=>exp('inventario.csv',[['Producto','Talla','Piezas','Precio'],...P.flatMap(p=>p.t.map(t=>[p.n,t,qty(p.id,t),price(p.id)]))]);
+function report(X){
+ const wb=new X.Workbook(), list=sales().filter(inPeriod).reverse(), M='"$"#,##0';
+ const sum=(l,f)=>l.reduce((s,x)=>s+f(x),0), per=$('per').selectedOptions[0].textContent;
+ const sheet=(name,title,head,rows,widths,money=[],total)=>{
+  const ws=wb.addWorksheet(name,{views:[{state:'frozen',ySplit:3}],pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}});
+  ws.addRow([title]).font={bold:true,size:14};
+  ws.addRow(['Generado: '+new Date().toLocaleString('es-MX')]).font={italic:true,color:{argb:'FF666666'}};
+  const h=ws.addRow(head);
+  const data=rows.map(r=>ws.addRow(r)); if(total)data.push(ws.addRow(total));
+  [h,...data].forEach(r=>{for(let c=1;c<=head.length;c++){const x=r.getCell(c);x.border={bottom:{style:'thin',color:{argb:'FFCCCCCC'}}};if(money.includes(c))x.numFmt=M}});
+  for(let c=1;c<=head.length;c++){const x=h.getCell(c);x.font={bold:true,color:{argb:'FFFFFFFF'}};x.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1F4E8C'}};x.alignment={horizontal:'center',wrapText:true}}
+  if(total)data.at(-1).font={bold:true};
+  widths.forEach((w,i)=>ws.getColumn(i+1).width=w);return {ws,data}};
+ const stockP=p=>sum(p.t,t=>qty(p.id,t));
+ sheet('Resumen','Resumen · Ventas: '+per,['Producto','Precio','Piezas vendidas','Dinero vendido','Piezas en inventario','Valor del inventario'],
+  P.map(p=>{const l=list.filter(x=>x.p===p.id);return [p.n,price(p.id),sum(l,x=>x.n),sum(l,x=>x.n*x.u),stockP(p),stockP(p)*price(p.id)]}),[30,10,14,16,16,18],[2,4,6],
+  ['TOTAL','',sum(list,x=>x.n),sum(list,x=>x.n*x.u),sum(P,stockP),sum(P,p=>stockP(p)*price(p.id))]);
+ const sizes=[...new Set(P.flatMap(p=>p.t))].sort((a,b)=>a-b);
+ const inv=sheet('Inventario','Piezas por talla (rojo: 2 o menos)',['Producto',...sizes.map(t=>'T '+t),'Total'],
+  P.map(p=>[p.n,...sizes.map(t=>p.t.includes(t)?qty(p.id,t):'—'),stockP(p)]),[30,...sizes.map(()=>7),9]);
+ inv.data.forEach(r=>r.eachCell((c,i)=>{if(i>1){c.alignment={horizontal:'center'};if(i<sizes.length+2&&typeof c.value==='number'&&c.value<=2){c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFDE2E0'}};c.font={color:{argb:'FFB3261E'},bold:true}}}}));
+ sheet('Ventas','Detalle de ventas: '+per,['Fecha','Hora','Producto','Talla','Piezas','Precio','Total'],
+  list.map(x=>{const d=new Date(x.ts);return [day(x.ts),d.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'}),by(x.p)?.n,x.t,x.n,x.u,x.n*x.u]}),[13,12,30,8,9,10,12],[6,7],
+  ['TOTAL','','','',sum(list,x=>x.n),'',sum(list,x=>x.n*x.u)]);
+ return wb;
+}
+$('xl').onclick=async()=>{const m=$('xlmsg');m.textContent='Generando…';
+ try{if(!window.ExcelJS)await new Promise((ok,no)=>{const sc=el('script',{src:'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js',onload:ok,onerror:()=>{sc.remove();no()}});document.head.append(sc)});
+  download('reporte-inventario-'+day(Date.now())+'.xlsx',await report(window.ExcelJS).xlsx.writeBuffer(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');m.textContent='✔ Reporte descargado.'}
+ catch(e){m.textContent='No se pudo crear el Excel. Revisa tu conexión a internet.'}};
 
 /* ---------- pestañas y micrófono ---------- */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));for(const s of ['voz','inv','ven'])$(s).hidden=s!==b.dataset.tab;render()});
